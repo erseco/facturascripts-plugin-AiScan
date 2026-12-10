@@ -21,6 +21,8 @@
 namespace FacturaScripts\Test\Plugins;
 
 use FacturaScripts\Core\Base\MiniLog;
+use FacturaScripts\Core\DataSrc\Divisas;
+use FacturaScripts\Core\Tools;
 use FacturaScripts\Dinamic\Model\Divisa;
 use FacturaScripts\Dinamic\Model\FacturaProveedor;
 use FacturaScripts\Dinamic\Model\FormaPago;
@@ -30,21 +32,25 @@ use FacturaScripts\Plugins\AiScan\Lib\InvoiceMapper;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #109: al importar una factura en moneda extranjera se debe usar el
- * factor de conversión de la tabla de divisas en lugar de dejarlo a 1.
+ * Issue #162: invoices are imported in the company currency without converting
+ * the extracted amounts. The original currency is kept in the notes and in the
+ * import warnings. These tests supersede the #109 conversion expectations.
  */
 final class InvoiceMapperCurrencyTest extends TestCase
 {
-    private const CURRENCY = 'ZZP';
-
     /** @var FacturaProveedor[] */
     private array $invoicesToDelete = [];
 
-    private ?Proveedor $supplier = null;
+    /** @var Proveedor[] */
+    private array $suppliersToDelete = [];
 
-    private ?Divisa $currency = null;
+    /** @var FormaPago[] */
+    private array $paymentMethodsToDelete = [];
 
-    private ?FormaPago $paymentMethod = null;
+    /** @var array<string, array{original: array{tasaconv: float, tasaconvcompra: float}|null}> */
+    private array $currenciesTouched = [];
+
+    private string $previousDefaultCurrency = 'EUR';
 
     public static function setUpBeforeClass(): void
     {
@@ -56,6 +62,11 @@ final class InvoiceMapperCurrencyTest extends TestCase
                 }
             }
         }, true, true);
+    }
+
+    protected function setUp(): void
+    {
+        $this->previousDefaultCurrency = (string) Tools::settings('default', 'coddivisa', 'EUR');
     }
 
     protected function tearDown(): void
@@ -72,119 +83,466 @@ final class InvoiceMapperCurrencyTest extends TestCase
             }
         }
 
-        if ($this->supplier instanceof Proveedor && $this->supplier->exists()) {
-            $address = $this->supplier->getDefaultAddress();
-            if ($address->exists()) {
-                $address->delete();
+        foreach ($this->suppliersToDelete as $supplier) {
+            if ($supplier->exists()) {
+                $address = $supplier->getDefaultAddress();
+                if ($address->exists()) {
+                    $address->delete();
+                }
+                $supplier->delete();
             }
-            $this->supplier->delete();
         }
 
-        if ($this->currency instanceof Divisa && $this->currency->exists()) {
-            $this->currency->delete();
+        foreach ($this->paymentMethodsToDelete as $paymentMethod) {
+            if ($paymentMethod->exists()) {
+                $paymentMethod->delete();
+            }
         }
 
-        if ($this->paymentMethod instanceof FormaPago && $this->paymentMethod->exists()) {
-            $this->paymentMethod->delete();
+        // Restore the default before deleting any test currency: a default
+        // currency cannot be deleted in FacturaScripts.
+        Tools::settingsSet('default', 'coddivisa', $this->previousDefaultCurrency);
+        Tools::settingsSave();
+
+        foreach (array_keys($this->currenciesTouched) as $code) {
+            $currency = new Divisa();
+            if (!$currency->load($code)) {
+                continue;
+            }
+
+            $original = $this->currenciesTouched[$code]['original'];
+            if ($original === null) {
+                if (!$currency->isDefault()) {
+                    $currency->delete();
+                }
+                continue;
+            }
+
+            $currency->tasaconv = $original['tasaconv'];
+            $currency->tasaconvcompra = $original['tasaconvcompra'];
+            $currency->save();
         }
 
+        Divisas::clear();
         MiniLog::clear();
     }
 
-    public function testForeignCurrencyUsesPurchaseConversionRate(): void
+    public function testEurInvoiceIntoEurCompanyKeepsEurWithoutCurrencyWarning(): void
     {
-        $this->createCurrency(4.3215, 4.25);
+        $this->setDefaultCurrency('EUR');
 
-        $invoice = $this->importInvoice(strtolower(self::CURRENCY));
+        $result = $this->mapInvoice(['currency' => 'EUR']);
+        $invoice = $this->loadInvoice($result);
 
-        $this->assertSame(self::CURRENCY, $invoice->coddivisa);
-        $this->assertEqualsWithDelta(4.25, (float) $invoice->tasaconv, 0.00001);
-    }
-
-    public function testForeignCurrencyFallsBackToGeneralConversionRate(): void
-    {
-        $this->createCurrency(4.3215, null);
-
-        $invoice = $this->importInvoice(self::CURRENCY);
-
-        $this->assertSame(self::CURRENCY, $invoice->coddivisa);
-        $this->assertEqualsWithDelta(4.3215, (float) $invoice->tasaconv, 0.00001);
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertEqualsWithDelta(1.0, (float) $invoice->tasaconv, 0.00001);
+        $this->assertSame([], $result['warnings']);
+        $this->assertSame('', $invoice->observaciones);
+        $this->assertEqualsWithDelta(100.0, (float) $invoice->total, 0.0001);
     }
 
     /**
-     * Issue #134: una divisa que no existe se ignoraba sin avisar y la factura
-     * se grababa en la divisa predeterminada.
+     * @return array<string, array{0: string}>
      */
-    public function testUnknownCurrencyIsReportedAsWarning(): void
+    public static function foreignCurrencyProvider(): array
     {
-        $result = $this->mapWithCurrency('XQZ');
-
-        // Sin divisa predeterminada (como en el CI) la factura no llega a grabarse,
-        // pero el aviso tiene que estar igualmente.
-        $invoice = new FacturaProveedor();
-        if ($result['success'] && $invoice->loadFromCode($result['invoice_id'])) {
-            $this->invoicesToDelete[] = $invoice;
-        }
-        $this->assertStringContainsString('XQZ', implode('; ', $result['warnings']));
+        return [
+            'USD' => ['USD'],
+            'GBP' => ['GBP'],
+        ];
     }
 
-    private function importInvoice(string $currency): FacturaProveedor
+    /** @dataProvider foreignCurrencyProvider */
+    #[\PHPUnit\Framework\Attributes\DataProvider('foreignCurrencyProvider')]
+    public function testForeignCurrencyIsImportedInCompanyCurrencyWithoutConversion(string $currencyCode): void
     {
-        $result = $this->mapWithCurrency($currency);
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency($currencyCode, 1.25, 1.1);
 
+        $result = $this->mapInvoice([
+            'currency' => $currencyCode,
+            'summary' => 'Office supplies',
+        ]);
+        $invoice = $this->loadInvoice($result);
+        $lines = $invoice->getLines();
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertEqualsWithDelta(1.0, (float) $invoice->tasaconv, 0.00001);
+        $this->assertCount(1, $lines);
+        $this->assertEqualsWithDelta(100.0, (float) $lines[0]->pvpunitario, 0.0001);
+        $this->assertEqualsWithDelta(100.0, (float) $invoice->total, 0.0001);
+        $this->assertStringContainsString('Office supplies', $invoice->observaciones);
+        $this->assertStringContainsString($currencyCode, $invoice->observaciones);
+        $this->assertContains($this->mismatchWarning($currencyCode, 'EUR'), $result['warnings']);
+        $this->assertTrue(
+            $invoice->getStatus()->editable,
+            'A foreign-currency invoice must stay editable for review'
+        );
+    }
+
+    public function testEurInvoiceIntoNonEurCompanyUsesCompanyCurrency(): void
+    {
+        $this->ensureCurrency('USD', 1.1, 1.2);
+        $this->setDefaultCurrency('USD');
+
+        $result = $this->mapInvoice(['currency' => 'EUR']);
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertSame('USD', $invoice->coddivisa);
+        $this->assertEqualsWithDelta(1.2, (float) $invoice->tasaconv, 0.00001);
+        $this->assertEqualsWithDelta(100.0, (float) $invoice->total, 0.0001);
+        $this->assertStringContainsString('EUR', $invoice->observaciones);
+        $this->assertContains($this->mismatchWarning('EUR', 'USD'), $result['warnings']);
+    }
+
+    public function testMissingCurrencyUsesCompanyCurrencyWithoutWarning(): void
+    {
+        $this->setDefaultCurrency('EUR');
+
+        $result = $this->mapInvoice([]);
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertSame([], $result['warnings']);
+        $this->assertSame('', $invoice->observaciones);
+    }
+
+    public function testEmptyCurrencyUsesCompanyCurrencyWithoutWarning(): void
+    {
+        $this->setDefaultCurrency('EUR');
+
+        $result = $this->mapInvoice(['currency' => '']);
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertSame([], $result['warnings']);
+        $this->assertSame('', $invoice->observaciones);
+    }
+
+    public function testLowercaseCurrencyIsNormalized(): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('USD', 1.25, 1.1);
+
+        $result = $this->mapInvoice(['currency' => ' usd ']);
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertContains($this->mismatchWarning('USD', 'EUR'), $result['warnings']);
+        $this->assertStringContainsString('USD', $invoice->observaciones);
+        $this->assertStringNotContainsString('usd', $invoice->observaciones);
+    }
+
+    public function testUnknownCurrencyWarnsAndUsesCompanyCurrency(): void
+    {
+        $this->setDefaultCurrency('EUR');
+
+        $result = $this->mapInvoice(['currency' => 'XQZ']);
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertContains(
+            Tools::lang()->trans('aiscan-unknown-currency', ['%currency%' => 'XQZ']),
+            $result['warnings']
+        );
+        $this->assertContains($this->mismatchWarning('XQZ', 'EUR'), $result['warnings']);
+        $this->assertStringContainsString('XQZ', $invoice->observaciones);
+    }
+
+    public function testNonUnitForeignRateDoesNotConvertAmounts(): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('ZZP', 4.3215, 4.25);
+
+        $result = $this->mapInvoice(['currency' => 'ZZP']);
+        $invoice = $this->loadInvoice($result);
+        $line = $invoice->getLines()[0];
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertEqualsWithDelta(1.0, (float) $invoice->tasaconv, 0.00001);
+        $this->assertEqualsWithDelta(100.0, (float) $line->pvpunitario, 0.0001);
+        $this->assertEqualsWithDelta(100.0, (float) $invoice->total, 0.0001);
+        $this->assertEqualsWithDelta(
+            (float) $invoice->total,
+            (float) $invoice->totaleuros,
+            0.0001,
+            'Accounting total in euros must match the unconverted total for an EUR company'
+        );
+    }
+
+    public function testObservationsPreserveSummaryPaymentTermsAndNotes(): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('USD', 1.2, 1.1);
+
+        $result = $this->mapInvoice([
+            'currency' => 'USD',
+            'summary' => 'Summary text',
+            'payment_terms' => 'Net 30',
+            'notes' => 'Manual note',
+        ]);
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertStringContainsString('Summary text', $invoice->observaciones);
+        $this->assertStringContainsString('Net 30', $invoice->observaciones);
+        $this->assertStringContainsString('Manual note', $invoice->observaciones);
+        $this->assertStringContainsString('USD', $invoice->observaciones);
+    }
+
+    public function testReimportDoesNotDuplicateCurrencyObservation(): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('USD', 1.2, 1.1);
+        $supplier = $this->createSupplier();
+
+        $first = $this->mapInvoice(
+            ['currency' => 'USD', 'summary' => 'Reimported invoice'],
+            [],
+            null,
+            'lines',
+            false,
+            $supplier
+        );
+        $invoice = $this->loadInvoice($first);
+        $invoiceId = (int) $invoice->idfactura;
+
+        $second = $this->mapInvoice(
+            ['currency' => 'USD', 'summary' => 'Reimported invoice'],
+            [],
+            $invoiceId,
+            'lines',
+            false,
+            $supplier
+        );
+        $this->assertTrue($second['success'], implode('; ', $second['errors'] ?? []));
+
+        $reloaded = new FacturaProveedor();
+        $this->assertTrue($reloaded->loadFromCode($invoiceId));
+        $this->assertSame(1, substr_count($reloaded->observaciones, 'USD'));
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function importModeProvider(): array
+    {
+        return [
+            'detailed lines' => ['lines'],
+            'total only' => ['total'],
+        ];
+    }
+
+    /** @dataProvider importModeProvider */
+    #[\PHPUnit\Framework\Attributes\DataProvider('importModeProvider')]
+    public function testAmountsArePreservedInBothImportModes(string $importMode): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('USD', 1.5, 1.4);
+
+        $lines = $importMode === 'lines'
+            ? [['description' => 'Item', 'quantity' => 1, 'unit_price' => 100, 'tax_rate' => 21]]
+            : [];
+
+        $result = $this->mapInvoice([
+            'currency' => 'USD',
+            'subtotal' => 100.0,
+            'tax_amount' => 21.0,
+            'total' => 121.0,
+            'summary' => 'Total mode',
+        ], $lines, null, $importMode);
+
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertEqualsWithDelta(100.0, (float) $invoice->neto, 0.0001);
+        $this->assertEqualsWithDelta(121.0, (float) $invoice->total, 0.0001);
+    }
+
+    public function testReceiptsUseCompanyCurrencyAndUnconvertedAmount(): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('USD', 1.3, 1.2);
+        $paymentMethod = $this->createPaymentMethod();
+
+        $result = $this->mapInvoice([
+            'currency' => 'USD',
+            'codpago' => $paymentMethod->codpago,
+        ]);
+        $invoice = $this->loadInvoice($result);
+        $receipts = $invoice->getReceipts();
+
+        $this->assertNotEmpty($receipts);
+        foreach ($receipts as $receipt) {
+            $this->assertSame('EUR', $receipt->coddivisa);
+            $this->assertEqualsWithDelta(100.0, (float) $receipt->importe, 0.0001);
+        }
+    }
+
+    public function testFailedReimportKeepsPreviousCurrencyObservationsAndTotal(): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('USD', 1.2, 1.1);
+        $this->ensureCurrency('GBP', 1.3, 1.4);
+        $supplier = $this->createSupplier();
+
+        $first = $this->mapInvoice(
+            ['currency' => 'USD', 'summary' => 'Original note'],
+            [],
+            null,
+            'lines',
+            false,
+            $supplier
+        );
+        $invoice = $this->loadInvoice($first);
+        $invoiceId = (int) $invoice->idfactura;
+        $originalTotal = (float) $invoice->total;
+
+        $failed = $this->mapInvoice(
+            [
+                'currency' => 'GBP',
+                'summary' => 'This must not persist',
+                'number' => 'SHOULD-NOT-PERSIST',
+            ],
+            [[
+                'description' => 'Broken line',
+                'quantity' => 1,
+                'unit_price' => INF,
+                'tax_rate' => 0,
+            ]],
+            $invoiceId,
+            'lines',
+            false,
+            $supplier
+        );
+        $this->assertFalse($failed['success']);
+
+        $reloaded = new FacturaProveedor();
+        $this->assertTrue($reloaded->loadFromCode($invoiceId));
+
+        $this->assertSame('EUR', $reloaded->coddivisa);
+        $this->assertSame(1, substr_count($reloaded->observaciones, 'USD'));
+        $this->assertStringNotContainsString('GBP', $reloaded->observaciones);
+        $this->assertStringNotContainsString('This must not persist', $reloaded->observaciones);
+        $this->assertEqualsWithDelta($originalTotal, (float) $reloaded->total, 0.0001);
+    }
+
+    private function mapInvoice(
+        array $invoiceData,
+        array $lines = [],
+        ?int $invoiceId = null,
+        string $importMode = 'lines',
+        bool $updateStockPurchaseData = false,
+        ?Proveedor $supplier = null
+    ): array {
+        $supplier = $supplier ?? $this->createSupplier();
+
+        $data = [
+            'invoice' => array_merge([
+                'number' => 'CUR-' . mt_rand(100000, 999999),
+                'issue_date' => '2026-06-01',
+            ], $invoiceData),
+            'supplier' => [
+                'matched_supplier_id' => $supplier->codproveedor,
+                'match_status' => 'matched',
+            ],
+            'lines' => $lines,
+        ];
+
+        if ($importMode === 'lines' && $lines === []) {
+            $data['lines'] = [[
+                'description' => 'Test item',
+                'quantity' => 1,
+                'unit_price' => 100,
+                'tax_rate' => 0,
+            ]];
+        }
+
+        $result = (new InvoiceMapper())->mapToInvoice(
+            $data,
+            $invoiceId,
+            $importMode,
+            $updateStockPurchaseData
+        );
+
+        if ($result['success'] && $invoiceId === null) {
+            $invoice = new FacturaProveedor();
+            if ($invoice->loadFromCode($result['invoice_id'])) {
+                $this->invoicesToDelete[] = $invoice;
+            }
+        }
+
+        return $result;
+    }
+
+    private function loadInvoice(array $result): FacturaProveedor
+    {
         $this->assertTrue($result['success'], implode('; ', $result['errors'] ?? []));
 
         $invoice = new FacturaProveedor();
-        $this->assertTrue($invoice->loadFromCode($result['invoice_id']), 'No se pudo recargar la factura');
-        $this->invoicesToDelete[] = $invoice;
+        $this->assertTrue($invoice->loadFromCode($result['invoice_id']), 'Could not reload the invoice');
 
         return $invoice;
     }
 
-    private function mapWithCurrency(string $currency): array
+    private function mismatchWarning(string $currency, string $companyCurrency): string
     {
-        $mapper = new InvoiceMapper();
-        return $mapper->mapToInvoice([
-            'invoice' => [
-                'number' => 'CUR-' . mt_rand(10000, 99999),
-                'issue_date' => '2026-06-01',
-                'currency' => $currency,
-            ],
-            'supplier' => [
-                'matched_supplier_id' => $this->createSupplier()->codproveedor,
-                'match_status' => 'matched',
-            ],
-            'lines' => [[
-                'description' => 'Producto polaco',
-                'quantity' => 1,
-                'unit_price' => 100,
-                'tax_rate' => 0,
-            ]],
-        ], null, 'lines', false);
+        return Tools::lang()->trans('aiscan-currency-mismatch-warning', [
+            '%currency%' => $currency,
+            '%companyCurrency%' => $companyCurrency,
+        ]);
     }
 
-    private function createCurrency(float $rate, ?float $purchaseRate): void
+    private function setDefaultCurrency(string $code, ?float $rate = null, ?float $purchaseRate = null): void
+    {
+        $this->ensureCurrency($code, $rate, $purchaseRate);
+        Tools::settingsSet('default', 'coddivisa', $code);
+        Tools::settingsSave();
+    }
+
+    private function ensureCurrency(string $code, ?float $rate = null, ?float $purchaseRate = null): void
     {
         $currency = new Divisa();
-        if (!$currency->load(self::CURRENCY)) {
-            $currency->coddivisa = self::CURRENCY;
+        $exists = $currency->load($code);
+
+        if (!$exists) {
+            $currency->coddivisa = $code;
+            $currency->descripcion = 'AiScan test currency ' . $code;
+            $currency->simbolo = $code;
+            $currency->tasaconv = 1.0;
+            $currency->tasaconvcompra = 1.0;
         }
-        $currency->descripcion = 'Divisa AiScan test';
-        $currency->simbolo = 'zł';
-        $currency->tasaconv = $rate;
-        $currency->tasaconvcompra = $purchaseRate;
-        $this->assertTrue($currency->save(), 'No se pudo crear la divisa de prueba');
-        $this->currency = $currency;
+
+        if (!isset($this->currenciesTouched[$code])) {
+            $this->currenciesTouched[$code] = [
+                'original' => $exists ? [
+                    'tasaconv' => (float) $currency->tasaconv,
+                    'tasaconvcompra' => (float) $currency->tasaconvcompra,
+                ] : null,
+            ];
+        }
+
+        if ($rate !== null) {
+            $currency->tasaconv = $rate;
+        }
+        if ($purchaseRate !== null) {
+            $currency->tasaconvcompra = $purchaseRate;
+        }
+
+        if (!$exists || $rate !== null || $purchaseRate !== null) {
+            $this->assertTrue($currency->save(), 'Could not save test currency ' . $code);
+        }
+
+        Divisas::clear();
     }
 
     private function createPaymentMethod(): FormaPago
     {
         $method = new FormaPago();
         $method->codpago = 'T' . mt_rand(1000, 9999);
-        $method->descripcion = 'AiScan Divisa test';
+        $method->descripcion = 'AiScan currency test';
         $method->activa = true;
-        $this->assertTrue($method->save(), 'No se pudo crear la forma de pago de prueba');
-        $this->paymentMethod = $method;
+        $this->assertTrue($method->save(), 'Could not create the test payment method');
+        $this->paymentMethodsToDelete[] = $method;
 
         return $method;
     }
@@ -192,11 +550,12 @@ final class InvoiceMapperCurrencyTest extends TestCase
     private function createSupplier(): Proveedor
     {
         $supplier = new Proveedor();
-        $supplier->nombre = 'AiScan Divisa ' . mt_rand(10000, 99999);
+        $supplier->nombre = 'AiScan Currency ' . mt_rand(10000, 99999);
         $supplier->razonsocial = $supplier->nombre;
         $supplier->cifnif = 'Z' . mt_rand(10000000, 99999999);
         $supplier->personafisica = false;
-        // En una BD recién instalada (CI) no hay formas de pago y codpago es obligatorio.
+        // A freshly installed test database may have no payment methods, and
+        // codpago is required.
         $supplier->codpago = $this->createPaymentMethod()->codpago;
 
         $series = (new Serie())->all([], [], 0, 1);
@@ -209,8 +568,8 @@ final class InvoiceMapperCurrencyTest extends TestCase
         }
         $supplier->codserie = $series[0]->codserie;
 
-        $this->assertTrue($supplier->save(), 'No se pudo crear el proveedor de prueba');
-        $this->supplier = $supplier;
+        $this->assertTrue($supplier->save(), 'Could not create the test supplier');
+        $this->suppliersToDelete[] = $supplier;
 
         return $supplier;
     }

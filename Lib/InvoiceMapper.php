@@ -21,6 +21,7 @@
 namespace FacturaScripts\Plugins\AiScan\Lib;
 
 use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\DataSrc\Divisas;
 use FacturaScripts\Core\DataSrc\Impuestos;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
@@ -28,7 +29,6 @@ use FacturaScripts\Dinamic\Lib\Calculator;
 use FacturaScripts\Dinamic\Lib\ReceiptGenerator;
 use FacturaScripts\Dinamic\Lib\RegimenIVA;
 use FacturaScripts\Dinamic\Model\Almacen;
-use FacturaScripts\Dinamic\Model\Divisa;
 use FacturaScripts\Dinamic\Model\EstadoDocumento;
 use FacturaScripts\Dinamic\Model\FacturaProveedor;
 use FacturaScripts\Dinamic\Model\FormaPago;
@@ -87,6 +87,15 @@ class InvoiceMapper
             $supplierData = $extractedData['supplier'] ?? [];
             $lines = $extractedData['lines'] ?? [];
 
+            // Issue #162: the invoice is always imported in the company's
+            // currency. The currency detected in the document is only kept for
+            // the notes and warnings; the amounts are never converted.
+            $companyCurrency = $this->companyCurrencyCode();
+            $originalCurrency = $this->normalizeCurrencyCode($invoiceData['currency'] ?? '');
+            $currencyMismatch = $originalCurrency !== ''
+                && $companyCurrency !== ''
+                && $originalCurrency !== $companyCurrency;
+
             $resolvedFormaPago = null;
             if (!empty($invoiceData['codpago'])) {
                 $formaPago = new FormaPago();
@@ -124,25 +133,40 @@ class InvoiceMapper
             // Nota: FacturaProveedor no tiene columna vencimiento; el vencimiento
             // real vive en los recibos (ReciboProveedor) y se aplica más abajo.
 
-            if (!empty($invoiceData['currency'])) {
-                $divisa = new Divisa();
-                if ($divisa->load(strtoupper($invoiceData['currency']))) {
-                    // Issue #109: setCurrency() aplica también el factor de
-                    // conversión (de compra) de la divisa, no solo el código.
-                    $invoice->setCurrency($divisa->coddivisa, true);
-                } else {
-                    // Issue #134: antes se ignoraba sin avisar.
-                    $result['warnings'][] = Tools::lang()->trans('aiscan-unknown-currency', [
-                        '%currency%' => strtoupper((string) $invoiceData['currency']),
-                    ]);
-                }
+            // Issue #162: setSubject() may run extensions that touch the
+            // document, so the company currency is applied afterwards. An
+            // already-accounted invoice keeps its currency.
+            $canChangeCurrency = $invoiceId === null || empty($invoice->idasiento);
+            if ($companyCurrency !== '' && $canChangeCurrency) {
+                $invoice->setCurrency($companyCurrency, true);
+            } elseif (!$canChangeCurrency && $originalCurrency !== '' && $originalCurrency !== $invoice->coddivisa) {
+                $result['warnings'][] = Tools::lang()->trans('aiscan-currency-accounted-not-changed', [
+                    '%currency%' => (string) $invoice->coddivisa,
+                ]);
+            }
+
+            if ($originalCurrency !== '' && empty(Divisas::get($originalCurrency)->coddivisa)) {
+                // Issue #134: a currency that does not exist used to be ignored.
+                $result['warnings'][] = Tools::lang()->trans('aiscan-unknown-currency', [
+                    '%currency%' => $originalCurrency,
+                ]);
+            }
+
+            if ($currencyMismatch) {
+                $result['warnings'][] = Tools::lang()->trans('aiscan-currency-mismatch-warning', [
+                    '%currency%' => $originalCurrency,
+                    '%companyCurrency%' => $companyCurrency,
+                ]);
             }
 
             if ($resolvedFormaPago instanceof FormaPago) {
                 $invoice->codpago = $resolvedFormaPago->codpago;
             }
 
-            $invoice->observaciones = $this->buildNotes($invoiceData);
+            $invoice->observaciones = $this->buildNotes(
+                $invoiceData,
+                $currencyMismatch ? $originalCurrency : ''
+            );
 
             if (empty($invoice->codalmacen)) {
                 $invoice->codalmacen = Tools::settings('default', 'codalmacen', '');
@@ -251,12 +275,22 @@ class InvoiceMapper
                 $this->applyPaymentMethodToReceipts($invoice, $resolvedFormaPago, $invoiceData);
             }
 
-            $this->setReceivedStatus($invoice);
+            if ($currencyMismatch) {
+                // Issue #162: keep the invoice editable so the amounts can be
+                // reviewed before they are accounted for.
+                if ($invoice->getStatus()->editable) {
+                    $result['warnings'][] = Tools::lang()->trans('aiscan-currency-invoice-left-editable');
+                }
+            } else {
+                $this->setReceivedStatus($invoice);
+            }
 
             // Total mode aggregates lines by tax and has no linked products,
             // so stock/purchase-data updates do not apply (skip to avoid noise).
             if ($updateStockPurchaseData && $importMode !== 'total') {
-                $updateResult = $this->inventoryUpdater->update($invoice, $lines);
+                // Issue #162: unconverted foreign amounts must not overwrite the
+                // supplier purchase prices, which are stored in the invoice currency.
+                $updateResult = $this->inventoryUpdater->update($invoice, $lines, !$currencyMismatch);
                 $result['warnings'] = array_merge($result['warnings'], $updateResult['warnings']);
             } else {
                 $this->inventoryUpdater->revertAll($invoice);
@@ -290,7 +324,7 @@ class InvoiceMapper
         return $result;
     }
 
-    private function buildNotes(array $invoiceData): string
+    private function buildNotes(array $invoiceData, string $originalCurrency = ''): string
     {
         $parts = [];
         foreach (['summary', 'payment_terms', 'notes'] as $field) {
@@ -300,7 +334,37 @@ class InvoiceMapper
             }
         }
 
+        if ($originalCurrency !== '') {
+            $parts[] = Tools::lang()->trans('aiscan-currency-not-converted', [
+                '%currency%' => $originalCurrency,
+            ]);
+        }
+
         return implode("\n\n", array_unique($parts));
+    }
+
+    /**
+     * Issue #162: default currency of the company, as configured in
+     * FacturaScripts. It is never hardcoded: the euro is only the core fallback.
+     */
+    private function companyCurrencyCode(): string
+    {
+        $default = Divisas::default();
+        $code = $this->normalizeCurrencyCode($default->coddivisa ?? '');
+        if ($code !== '') {
+            return $code;
+        }
+
+        return $this->normalizeCurrencyCode(Tools::settings('default', 'coddivisa', ''));
+    }
+
+    private function normalizeCurrencyCode(mixed $code): string
+    {
+        if (!is_scalar($code)) {
+            return '';
+        }
+
+        return strtoupper(trim((string) $code));
     }
 
     private function buildLinesMode(

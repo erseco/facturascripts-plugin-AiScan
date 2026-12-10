@@ -21,6 +21,7 @@
 namespace FacturaScripts\Test\Plugins;
 
 use FacturaScripts\Core\Base\MiniLog;
+use FacturaScripts\Core\DataSrc\Divisas;
 use FacturaScripts\Core\Model\FacturaProveedor;
 use FacturaScripts\Core\Model\Producto;
 use FacturaScripts\Core\Model\ProductoProveedor;
@@ -29,6 +30,7 @@ use FacturaScripts\Core\Model\Stock;
 use FacturaScripts\Core\Model\Variante;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Dinamic\Model\Divisa;
 use FacturaScripts\Plugins\AiScan\Lib\InvoiceMapper;
 use PHPUnit\Framework\TestCase;
 
@@ -42,6 +44,11 @@ final class InvoiceMapperStockUpdateTest extends TestCase
 
     /** @var Proveedor[] */
     private array $suppliersToDelete = [];
+
+    private ?Divisa $currency = null;
+
+    /** @var array{tasaconv: float, tasaconvcompra: float}|null */
+    private ?array $currencyOriginal = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -201,6 +208,68 @@ final class InvoiceMapperStockUpdateTest extends TestCase
         $this->assertNotNull($this->findSupplierProduct($supplier->codproveedor, $secondProduct->referencia));
     }
 
+    /**
+     * Issue #162: the line price is still in the original currency, so it must
+     * not overwrite the supplier purchase price stored in the company currency.
+     * The stock movement is quantity-only and still applies.
+     */
+    public function testMapToInvoiceSkipsPurchaseDataWhenCurrencyDiffers(): void
+    {
+        $currency = $this->createCurrency('ZZS', 2.0, 1.8);
+        [$supplier, $product] = $this->createSupplierAndProduct();
+
+        $result = $this->mapInvoice($supplier->codproveedor, [[
+            'referencia' => $product->referencia,
+            'description' => 'Producto en divisa',
+            'quantity' => 3,
+            'unit_price' => 12.5,
+            'tax_rate' => 21,
+        ]], true, $currency->coddivisa);
+
+        $this->assertTrue($result['success'], implode('; ', $result['errors'] ?? []));
+        $this->assertContainsTranslation('aiscan-purchase-data-line-skipped-currency', $result['warnings'], '1');
+        $this->assertNull($this->findSupplierProduct($supplier->codproveedor, $product->referencia));
+        $this->assertSame(3.0, $this->getStockQuantity($product->referencia));
+    }
+
+    /**
+     * Issue #162: a supplier price stored in another currency must not be
+     * overwritten with the unconverted amount of a foreign-currency invoice.
+     */
+    public function testSupplierProductInAnotherCurrencyIsNotOverwritten(): void
+    {
+        $currency = $this->createCurrency('ZZS', 2.0, 1.8);
+        [$supplier, $product] = $this->createSupplierAndProduct();
+
+        $supplierProduct = new ProductoProveedor();
+        $supplierProduct->codproveedor = $supplier->codproveedor;
+        $supplierProduct->referencia = $product->referencia;
+        $supplierProduct->coddivisa = $currency->coddivisa;
+        $supplierProduct->precio = 99.0;
+        $this->assertTrue($supplierProduct->save(), 'supplier-product-save-failed');
+
+        $result = $this->mapInvoice($supplier->codproveedor, [[
+            'referencia' => $product->referencia,
+            'description' => 'Producto en divisa',
+            'quantity' => 2,
+            'unit_price' => 12.5,
+            'tax_rate' => 21,
+        ]], true, $currency->coddivisa);
+
+        $this->assertTrue($result['success'], implode('; ', $result['errors'] ?? []));
+        $this->assertContainsTranslation('aiscan-purchase-data-line-skipped-currency', $result['warnings'], '1');
+
+        $reloaded = new ProductoProveedor();
+        $where = [
+            Where::eq('codproveedor', $supplier->codproveedor),
+            Where::eq('referencia', $product->referencia),
+            Where::eq('coddivisa', $currency->coddivisa),
+        ];
+        $this->assertTrue($reloaded->loadWhere($where), 'The foreign-currency supplier price disappeared');
+        $this->assertEqualsWithDelta(99.0, (float) $reloaded->precio, 0.0001);
+        $this->assertSame(2.0, $this->getStockQuantity($product->referencia));
+    }
+
     protected function tearDown(): void
     {
         foreach ($this->invoicesToDelete as $invoice) {
@@ -221,6 +290,17 @@ final class InvoiceMapperStockUpdateTest extends TestCase
                 $product->delete();
             }
         }
+
+        if ($this->currency instanceof Divisa && $this->currency->exists()) {
+            if ($this->currencyOriginal === null) {
+                $this->currency->delete();
+            } else {
+                $this->currency->tasaconv = $this->currencyOriginal['tasaconv'];
+                $this->currency->tasaconvcompra = $this->currencyOriginal['tasaconvcompra'];
+                $this->currency->save();
+            }
+        }
+        Divisas::clear();
 
         $this->logErrors();
     }
@@ -265,6 +345,30 @@ final class InvoiceMapperStockUpdateTest extends TestCase
         return $supplier;
     }
 
+    private function createCurrency(string $code, float $rate, float $purchaseRate): Divisa
+    {
+        $currency = new Divisa();
+        $exists = $currency->load($code);
+        $this->currencyOriginal = $exists ? [
+            'tasaconv' => (float) $currency->tasaconv,
+            'tasaconvcompra' => (float) $currency->tasaconvcompra,
+        ] : null;
+
+        if (!$exists) {
+            $currency->coddivisa = $code;
+            $currency->descripcion = 'AiScan stock test currency';
+            $currency->simbolo = $code;
+        }
+        $currency->tasaconv = $rate;
+        $currency->tasaconvcompra = $purchaseRate;
+
+        $this->assertTrue($currency->save(), 'currency-save-failed');
+        $this->currency = $currency;
+        Divisas::clear();
+
+        return $currency;
+    }
+
     private function createProduct(bool $noStock = false): Producto
     {
         $product = $this->getRandomProduct();
@@ -278,14 +382,18 @@ final class InvoiceMapperStockUpdateTest extends TestCase
     /**
      * @param array<int, array<string, mixed>> $lines
      */
-    private function mapInvoice(string $supplierCode, array $lines, bool $updateStockPurchaseData): array
-    {
+    private function mapInvoice(
+        string $supplierCode,
+        array $lines,
+        bool $updateStockPurchaseData,
+        string $currency = 'EUR'
+    ): array {
         $mapper = new InvoiceMapper();
         $result = $mapper->mapToInvoice([
             'invoice' => [
                 'number' => 'AI-' . mt_rand(10000, 99999),
                 'issue_date' => '2026-05-20',
-                'currency' => 'EUR',
+                'currency' => $currency,
                 'summary' => 'AiScan stock update test',
             ],
             'supplier' => [

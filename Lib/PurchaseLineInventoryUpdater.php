@@ -31,11 +31,16 @@ class PurchaseLineInventoryUpdater
 {
     /**
      * @param array<int, array<string, mixed>> $sourceLines
+     * @param bool                             $updatePurchaseData false when amounts are not in the company
+     *                                                             currency and must not overwrite supplier prices
      *
      * @return array<string, array<int, string>|int>
      */
-    public function update(FacturaProveedor $invoice, array $sourceLines = []): array
-    {
+    public function update(
+        FacturaProveedor $invoice,
+        array $sourceLines = [],
+        bool $updatePurchaseData = true
+    ): array {
         $result = [
             'purchase_updates' => 0,
             'stock_updates' => 0,
@@ -82,6 +87,16 @@ class PurchaseLineInventoryUpdater
             }
 
             if (empty($invoice->codproveedor)) {
+                continue;
+            }
+
+            // Issue #162: the line price is still in the original currency, so it
+            // cannot be stored as a purchase price in the company currency.
+            if (!$updatePurchaseData) {
+                $result['warnings'][] = Tools::lang()->trans(
+                    'aiscan-purchase-data-line-skipped-currency',
+                    ['%line%' => $lineNumber]
+                );
                 continue;
             }
 

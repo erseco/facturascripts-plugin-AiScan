@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+### Changed
+
+- Las facturas se importan en la divisa predeterminada de la empresa sin convertir los importes extraídos. La divisa original se conserva en las observaciones y en un aviso, la factura queda editable cuando no coincide para revisar los importes antes de contabilizarla, y los precios de compra del proveedor no se actualizan con importes sin convertir (#162).
+
 ## [8.9] - 2026-11-22
 
 ### Added
