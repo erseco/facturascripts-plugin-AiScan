@@ -23,7 +23,10 @@ namespace FacturaScripts\Test\Plugins;
 use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\DataSrc\Divisas;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
+use FacturaScripts\Dinamic\Model\Asiento;
 use FacturaScripts\Dinamic\Model\Divisa;
+use FacturaScripts\Dinamic\Model\EstadoDocumento;
 use FacturaScripts\Dinamic\Model\FacturaProveedor;
 use FacturaScripts\Dinamic\Model\FormaPago;
 use FacturaScripts\Dinamic\Model\Proveedor;
@@ -46,6 +49,9 @@ final class InvoiceMapperCurrencyTest extends TestCase
 
     /** @var FormaPago[] */
     private array $paymentMethodsToDelete = [];
+
+    /** @var Asiento[] */
+    private array $accountingEntriesToDelete = [];
 
     /** @var array<string, array{original: array{tasaconv: float, tasaconvcompra: float}|null}> */
     private array $currenciesTouched = [];
@@ -80,6 +86,12 @@ final class InvoiceMapperCurrencyTest extends TestCase
                     $line->delete();
                 }
                 $invoice->delete();
+            }
+        }
+
+        foreach ($this->accountingEntriesToDelete as $entry) {
+            if ($entry->exists()) {
+                $entry->delete();
             }
         }
 
@@ -426,6 +438,60 @@ final class InvoiceMapperCurrencyTest extends TestCase
         $this->assertEqualsWithDelta($originalTotal, (float) $reloaded->total, 0.0001);
     }
 
+    public function testAlreadyAccountedInvoiceKeepsItsCurrency(): void
+    {
+        $this->setDefaultCurrency('EUR');
+        $this->ensureCurrency('USD', 1.2, 1.1);
+        $supplier = $this->createSupplier();
+
+        $first = $this->mapInvoice(['currency' => 'EUR'], [], null, 'lines', false, $supplier);
+        $invoice = $this->loadInvoice($first);
+        $this->makeEditable($invoice);
+        $this->createAccountingEntry($invoice);
+        $invoiceId = (int) $invoice->idfactura;
+
+        $result = $this->mapInvoice(
+            ['currency' => 'USD', 'summary' => 'Accounted reimport'],
+            [],
+            $invoiceId,
+            'lines',
+            false,
+            $supplier
+        );
+        $this->assertTrue($result['success'], implode('; ', $result['errors'] ?? []));
+        $this->assertContains(
+            Tools::lang()->trans('aiscan-currency-accounted-not-changed', ['%currency%' => 'EUR']),
+            $result['warnings']
+        );
+
+        $reloaded = new FacturaProveedor();
+        $this->assertTrue($reloaded->loadFromCode($invoiceId));
+        $this->assertSame('EUR', $reloaded->coddivisa);
+    }
+
+    public function testCompanyCurrencyFallsBackToSettingWhenCurrencyIsNotInstalled(): void
+    {
+        Tools::settingsSet('default', 'coddivisa', 'ZZY');
+        Tools::settingsSave();
+        Divisas::clear();
+
+        $method = new \ReflectionMethod(InvoiceMapper::class, 'companyCurrencyCode');
+        $method->setAccessible(true);
+
+        $this->assertSame('ZZY', $method->invoke(new InvoiceMapper()));
+    }
+
+    public function testNonScalarCurrencyIsIgnored(): void
+    {
+        $this->setDefaultCurrency('EUR');
+
+        $result = $this->mapInvoice(['currency' => ['USD']]);
+        $invoice = $this->loadInvoice($result);
+
+        $this->assertSame('EUR', $invoice->coddivisa);
+        $this->assertSame('', $invoice->observaciones);
+    }
+
     private function mapInvoice(
         array $invoiceData,
         array $lines = [],
@@ -533,6 +599,38 @@ final class InvoiceMapperCurrencyTest extends TestCase
         }
 
         Divisas::clear();
+    }
+
+    private function makeEditable(FacturaProveedor $invoice): void
+    {
+        if ($invoice->getStatus()->editable) {
+            return;
+        }
+
+        $where = [Where::eq('tipodoc', 'FacturaProveedor'), Where::eq('editable', true)];
+        foreach ((new EstadoDocumento())->all($where, [], 0, 1) as $status) {
+            $invoice->idestado = $status->idestado;
+            $this->assertTrue($invoice->save(), 'Could not make the invoice editable');
+            return;
+        }
+
+        $this->markTestSkipped('No editable status for supplier invoices.');
+    }
+
+    private function createAccountingEntry(FacturaProveedor $invoice): void
+    {
+        $entry = new Asiento();
+        $entry->concepto = 'AiScan currency test';
+        $entry->fecha = $invoice->fecha;
+        $entry->idempresa = $invoice->idempresa;
+
+        if (false === $entry->save()) {
+            $this->markTestSkipped('No accounting exercise available for the accounted-invoice test.');
+        }
+
+        $invoice->idasiento = $entry->idasiento;
+        $this->assertTrue($invoice->save(), 'Could not link the accounting entry');
+        $this->accountingEntriesToDelete[] = $entry;
     }
 
     private function createPaymentMethod(): FormaPago
