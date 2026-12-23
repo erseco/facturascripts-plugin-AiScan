@@ -1,11 +1,10 @@
 # AiScan para FacturaScripts
 
-[![codecov](https://codecov.io/gh/erseco/facturascripts-plugin-AiScan/branch/main/graph/badge.svg)](https://codecov.io/gh/erseco/facturascripts-plugin-AiScan)
-
-<a href="https://erseco.github.io/facturascripts-playground/?blueprint=https%3A%2F%2Fraw.githubusercontent.com%2Ferseco%2Ffacturascripts-plugin-AiScan%2Frefs%2Fheads%2Fmain%2Fblueprint.json">
-  <img src="https://raw.githubusercontent.com/erseco/facturascripts-playground/main/ogimage.png" alt="Try AiScan in your browser" width="220">
-</a><br>
-<small><a href="https://erseco.github.io/facturascripts-playground/?blueprint=https%3A%2F%2Fraw.githubusercontent.com%2Ferseco%2Ffacturascripts-plugin-AiScan%2Frefs%2Fheads%2Fmain%2Fblueprint.json">Try in your browser</a></small>
+[![Probar en Playground](https://img.shields.io/badge/Playground-Probar%20ahora-007bff)](https://erseco.github.io/facturascripts-playground/?blueprint=https%3A%2F%2Fraw.githubusercontent.com%2Ferseco%2Ffacturascripts-plugin-AiScan%2Frefs%2Fheads%2Fmain%2Fblueprint.json)
+[![Versión](https://img.shields.io/github/v/release/erseco/facturascripts-plugin-AiScan?label=versi%C3%B3n)](https://github.com/erseco/facturascripts-plugin-AiScan/releases/latest)
+[![CI](https://github.com/erseco/facturascripts-plugin-AiScan/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/erseco/facturascripts-plugin-AiScan/actions/workflows/ci.yml)
+[![Cobertura](https://codecov.io/gh/erseco/facturascripts-plugin-AiScan/branch/main/graph/badge.svg)](https://codecov.io/gh/erseco/facturascripts-plugin-AiScan)
+[![FacturaScripts mínimo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Ferseco%2Ffacturascripts-plugin-AiScan%2Fmain%2Ffacturascripts.ini&search=min_version%5Cs*%3D%5Cs*(%5B%5Cd.%5D%2B)&replace=%E2%89%A5%20%241&label=FacturaScripts&color=007bff)](https://facturascripts.com)
 
 Plugin de IA para importar facturas de proveedor en FacturaScripts. Sube uno o varios PDFs o imágenes, deja que la IA extraiga los datos y revísalos antes de crear las facturas de compra.
 
@@ -16,7 +15,7 @@ AiScan tiene su propia pantalla dentro del menú **Compras**. Desde ella puedes 
 Cada documento se procesa de forma independiente y el resultado se presenta en un panel de revisión donde puedes validar o corregir proveedor, cabecera, impuestos y líneas antes de importar la factura. Si subes varios archivos, un asistente te guía documento a documento.
 
 <p align="center">
-  <img src=".github/screenshot2.png" alt="Ventana de escaneo y revisión de factura" width="700">
+  <img src=".github/screenshot.png" alt="Ventana de escaneo y revisión de factura" width="700">
 </p>
 
 ## Características
@@ -39,7 +38,7 @@ Cada documento se procesa de forma independiente y el resultado se presenta en u
 Tras instalar el plugin, entra en **Administración > AiScan** desde el panel de administración.
 
 <p align="center">
-  <img src=".github/settings.png" alt="Pantalla de configuración de AiScan" width="700">
+  <img src=".github/screenshot-settings.png" alt="Pantalla de configuración de AiScan" width="700">
 </p>
 
 - **Proveedor de IA predeterminado**: OpenAI, Google Gemini, Mistral, xAI Grok, un endpoint compatible con OpenAI o la `Browser Prompt API`
