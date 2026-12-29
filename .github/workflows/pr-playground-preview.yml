@@ -2,122 +2,41 @@ name: PR Playground Preview
 
 on:
   pull_request:
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - edited
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
   pull-requests: write
 
+concurrency:
+  group: pr-playground-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  pr-playground-preview:
+  preview:
+    # El token de un PR que viene de un fork no puede comentar.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Create or update playground preview comment
-        uses: actions/github-script@v9
+      - uses: actions/checkout@v7
         with:
-          script: |
-            const zlib = require('zlib');
-            const marker = '<!-- facturascripts-playground-preview -->';
-            const playgroundUrl = 'https://erseco.github.io/facturascripts-playground/';
-            const imageUrl = 'https://raw.githubusercontent.com/erseco/facturascripts-playground/main/assets/playground-preview-button.svg';
-            const { owner, repo } = context.repo;
-            const pullRequest = context.payload.pull_request;
-            const branchRef = pullRequest.head.ref;
-            const branchZipUrl = `https://github.com/${owner}/${repo}/archive/refs/heads/${branchRef}.zip`;
-            const fs = require('fs');
-            const mainBranchZipUrl = `https://github.com/${owner}/${repo}/archive/refs/heads/main.zip`;
-            const blueprint = JSON.parse(fs.readFileSync('blueprint.json', 'utf8'));
-            const pluginIndex = Array.isArray(blueprint.plugins)
-              ? blueprint.plugins.indexOf(mainBranchZipUrl)
-              : -1;
+          persist-credentials: false
 
-            if (pluginIndex === -1) {
-              throw new Error(`Expected ${mainBranchZipUrl} in blueprint.json plugins[]`);
-            }
+      # blueprint.json es la demo de la rama principal: la action pone en su
+      # lugar el ZIP de la rama del PR y conserva todo lo demás.
+      - name: Leer blueprint.json
+        id: blueprint
+        env:
+          SELF: https://github.com/${{ github.repository }}/archive/
+        run: |
+          {
+            printf 'json=%s\n' "$(jq -c 'del(.plugins)' blueprint.json)"
+            printf 'extra=%s\n' "$(jq -c --arg self "$SELF" '[.plugins[] | select(startswith($self) | not)]' blueprint.json)"
+          } >> "$GITHUB_OUTPUT"
 
-            blueprint.plugins = [...blueprint.plugins];
-            blueprint.plugins[pluginIndex] = branchZipUrl;
-
-            // Compact JSON + gzip + base64url (same wire format as the Playground
-            // shell / action-facturascripts-playground-pr-preview). Plain base64 of
-            // the full AiScan seed is ~12 KB and hits HTTP 414 on static hosts.
-            function toBase64Url(buf) {
-              return Buffer.from(buf)
-                .toString('base64')
-                .replace(/\+/g, '-')
-                .replace(/\//g, '_')
-                .replace(/=+$/g, '');
-            }
-
-            function encodeBlueprintParam(payload) {
-              const utf8 = Buffer.from(JSON.stringify(payload), 'utf8');
-              try {
-                const gzipped = zlib.gzipSync(utf8, { level: 9 });
-                if (gzipped.length < utf8.length) {
-                  return toBase64Url(gzipped);
-                }
-              } catch (_) {
-                // fall through
-              }
-              return toBase64Url(utf8);
-            }
-
-            const encoded = encodeBlueprintParam(blueprint);
-            const previewUrl = `${playgroundUrl}?blueprint=${encoded}`;
-            const maxSafe = 8000;
-            if (previewUrl.length > maxSafe) {
-              core.warning(
-                `Preview URL is ${previewUrl.length} chars (> ${maxSafe}); ` +
-                  'may still hit HTTP 414. Prefer trimming blueprint.json seed data.'
-              );
-            } else {
-              core.info(`Preview URL length: ${previewUrl.length} chars (gzipped)`);
-            }
-
-            const body = [
-              marker,
-              '## FacturaScripts Playground Preview',
-              '',
-              `<a href="${previewUrl}">`,
-              `  <img src="${imageUrl}" alt="Open this PR in FacturaScripts Playground" width="224">`,
-              '</a>',
-              '',
-              `This preview is generated automatically for the \`${branchRef}\` branch and loads the plugin directly from the PR branch ZIP in FacturaScripts Playground.`
-            ].join('\n');
-
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number: pullRequest.number,
-              per_page: 100
-            });
-
-            const existingComment = comments.find((comment) => comment.body?.includes(marker));
-
-            if (existingComment) {
-              await github.rest.issues.updateComment({
-                owner,
-                repo,
-                comment_id: existingComment.id,
-                body
-              });
-              core.info(`Updated existing playground preview comment: ${existingComment.id}`);
-              return;
-            }
-
-            const createdComment = await github.rest.issues.createComment({
-              owner,
-              repo,
-              issue_number: pullRequest.number,
-              body
-            });
-
-            core.info(`Created playground preview comment: ${createdComment.data.id}`);
+      - uses: erseco/action-facturascripts-playground-pr-preview@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          zip-url: https://github.com/${{ github.repository }}/archive/refs/heads/${{ github.head_ref }}.zip
+          extra-plugins: ${{ steps.blueprint.outputs.extra }}
+          blueprint-json: ${{ steps.blueprint.outputs.json }}
