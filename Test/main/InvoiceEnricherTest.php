@@ -20,6 +20,7 @@
 
 namespace FacturaScripts\Test\Plugins;
 
+use FacturaScripts\Dinamic\Model\FormaPago;
 use FacturaScripts\Dinamic\Model\Producto;
 use FacturaScripts\Dinamic\Model\Proveedor;
 use FacturaScripts\Plugins\AiScan\Lib\InvoiceEnricher;
@@ -94,9 +95,33 @@ final class InvoiceEnricherTest extends TestCase
         $this->assertSame('ambiguous', $enriched['supplier']['match_status']);
         $this->assertArrayNotHasKey('matched_supplier_id', $enriched['supplier']);
         $this->assertSame(
-            [['id' => $stored->codproveedor, 'name' => $stored->nombre, 'tax_id' => $stored->cifnif]],
+            [[
+                'id' => $stored->codproveedor,
+                'name' => $stored->nombre,
+                'tax_id' => $stored->cifnif,
+                'codpago' => $stored->codpago,
+            ]],
             $enriched['supplier']['candidates']
         );
+    }
+
+    /**
+     * Issue #166: the review starts with the supplier's payment method. It goes
+     * with the supplier data, not in the invoice, because it is a suggestion.
+     */
+    public function testMatchedSupplierBringsItsPaymentMethod(): void
+    {
+        $supplier = $this->createSupplier();
+        $supplier->codpago = (new FormaPago())->all([], [], 0, 1)[0]->codpago;
+        $this->assertTrue($supplier->save());
+
+        $enriched = (new InvoiceEnricher())->enrich([
+            'supplier' => ['name' => $supplier->nombre, 'tax_id' => $supplier->cifnif],
+            'invoice' => ['number' => 'ENR-' . bin2hex(random_bytes(4))],
+        ]);
+
+        $this->assertSame($supplier->codpago, $enriched['supplier']['codpago']);
+        $this->assertArrayNotHasKey('codpago', $enriched['invoice']);
     }
 
     public function testSupplierWithoutUsualProductLeavesLinesAsExtracted(): void

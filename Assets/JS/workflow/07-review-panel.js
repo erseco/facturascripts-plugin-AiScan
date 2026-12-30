@@ -140,7 +140,7 @@
                 </div>
                 <div style="flex:1">
                     <label class="form-label small mb-1" for="invoice_codpago">${escapeHtml(trans('aiscan-payment-method'))}</label>
-                    ${buildPaymentMethodSelect(invoice.codpago || doc._codpago || state.codpago)}
+                    ${buildPaymentMethodSelect(resolvePaymentMethod(doc))}
                 </div>
             </div>
             ${invoice.payment_terms ? `<input type="hidden" id="invoice_payment_terms" value="${escapeAttr(invoice.payment_terms)}">` : ''}
@@ -207,6 +207,9 @@
         `);
 
         document.getElementById('aiscan-mark-ready-btn')?.addEventListener('click', markCurrentReady);
+        document.getElementById('invoice_codpago')?.addEventListener('change', e => {
+            doc._codpago = e.target.value;
+        });
         bindSupplierSearch();
         bindReviewFormGate();
         updateMarkReadyButton(data);

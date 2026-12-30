@@ -65,6 +65,9 @@ function loadTestHooks(overrides = {}) {
             createElement() {
                 return {
                     innerHTML: '',
+                    addEventListener() {},
+                    querySelector() { return null; },
+                    querySelectorAll() { return []; },
                     // Igual que un navegador: textContent -> innerHTML escapa &, < y >.
                     set textContent(value) {
                         this.innerHTML = (value === null || value === undefined ? '' : String(value))
@@ -1491,16 +1494,109 @@ test('highlightAutocompleteOption marks the active option and updates aria-activ
     assert.equal(input.attributes['aria-activedescendant'], undefined);
 });
 
-test('applySelectedSupplier fills every matched field (#147)', () => {
+test('applySelectedSupplier fills every matched field (#147, #166)', () => {
     const {hooks} = loadTestHooks();
     const supplier = {name: 'Extraído', tax_id: 'B1', iban: 'ES00'};
 
-    hooks.applySelectedSupplier(supplier, {id: '42', name: 'Acme SL', tax_id: null}, 'created');
+    hooks.applySelectedSupplier(supplier, {id: '42', name: 'Acme SL', tax_id: null, codpago: 'TRANS'}, 'created');
 
     assert.deepEqual({...supplier}, {
         name: 'Acme SL', tax_id: '', iban: 'ES00',
-        matched_supplier_id: '42', matched_name: 'Acme SL', match_status: 'created',
+        matched_supplier_id: '42', matched_name: 'Acme SL', match_status: 'created', codpago: 'TRANS',
     });
+});
+
+// Issue #166: pinta el panel de revisión y devuelve la forma de pago marcada en
+// el selector, además de una función para cambiarla como haría el usuario.
+function renderPaymentMethod(loaded, doc) {
+    const {elements, hooks} = loaded;
+    const sections = [];
+    let onChange = null;
+    const review = {
+        dataset: {},
+        children: sections,
+        set innerHTML(value) { sections.length = 0; },
+        appendChild(section) { sections.push(section.innerHTML); },
+        insertAdjacentHTML(position, html) { sections.push(html); },
+        querySelectorAll() { return []; },
+        querySelector() { return null; },
+        addEventListener() {},
+        classList: {add() {}, remove() {}, toggle() {}},
+    };
+    elements['aiscan-review'] = review;
+    elements.supplier_match_select = {options: []};
+    elements.invoice_codpago = {
+        value: '',
+        addEventListener(type, handler) { onChange = handler; },
+    };
+
+    hooks.state.documents = [doc];
+    hooks.state.currentIndex = 0;
+    hooks.renderReviewPanel(doc);
+
+    const select = sections.join('').match(/id="invoice_codpago">(.*?)<\/select>/s)[1];
+    return {
+        selected: select.match(/value="([^"]*)" selected/)?.[1],
+        change(code) { onChange({target: {value: code}}); },
+    };
+}
+
+function loadReviewHooks() {
+    const loaded = loadTestHooks({
+        setTimeout() {},
+        aiscanTaxTypes: [],
+        aiscanWithholdingTypes: [],
+    });
+    loaded.hooks.state.importMode = 'lines';
+    loaded.hooks.state.codpago = 'CONT';
+    return loaded;
+}
+
+function reviewDoc(hooks, supplier) {
+    return {
+        status: hooks.STATUS.ANALYZED,
+        extractedData: {supplier, invoice: {number: 'F-1'}, lines: [], taxes: []},
+    };
+}
+
+test('the review starts with the payment method of the matched supplier (#166)', () => {
+    const loaded = loadReviewHooks();
+    const matched = {match_status: 'matched', matched_supplier_id: '1', name: 'Acme'};
+
+    assert.equal(renderPaymentMethod(loaded, reviewDoc(loaded.hooks, {...matched, codpago: 'TRANS'})).selected, 'TRANS');
+    // Sin forma de pago en la ficha, la predeterminada de la empresa.
+    assert.equal(renderPaymentMethod(loaded, reviewDoc(loaded.hooks, {...matched, codpago: ''})).selected, 'CONT');
+    assert.equal(renderPaymentMethod(loaded, reviewDoc(loaded.hooks, {match_status: 'not_found'})).selected, 'CONT');
+});
+
+test('an ambiguous supplier uses the payment method of the preselected candidate (#166)', () => {
+    const loaded = loadReviewHooks();
+    const doc = reviewDoc(loaded.hooks, {
+        match_status: 'ambiguous',
+        candidates: [{id: '1', name: 'A', codpago: 'TAR'}, {id: '2', name: 'B', codpago: 'TRANS'}],
+    });
+
+    assert.equal(renderPaymentMethod(loaded, doc).selected, 'TAR');
+});
+
+test('changing the supplier updates the payment method unless the user picked one (#166)', () => {
+    const loaded = loadReviewHooks();
+    const {hooks} = loaded;
+    const doc = reviewDoc(hooks, {match_status: 'matched', matched_supplier_id: '1', codpago: 'TRANS'});
+    // Lo que deja persistCurrentFormState() no cuenta como elección del usuario.
+    doc.extractedData.invoice.codpago = 'TRANS';
+
+    hooks.applySelectedSupplier(doc.extractedData.supplier, {id: '2', name: 'B', codpago: 'TAR'}, 'selected');
+    assert.equal(renderPaymentMethod(loaded, doc).selected, 'TAR');
+
+    // El nuevo proveedor no tiene: no se queda la del anterior.
+    hooks.applySelectedSupplier(doc.extractedData.supplier, {id: '3', name: 'C', codpago: null}, 'selected');
+    const review = renderPaymentMethod(loaded, doc);
+    assert.equal(review.selected, 'CONT');
+
+    review.change('TRANS');
+    hooks.applySelectedSupplier(doc.extractedData.supplier, {id: '2', name: 'B', codpago: 'TAR'}, 'selected');
+    assert.equal(renderPaymentMethod(loaded, doc).selected, 'TRANS');
 });
 
 test('escapeHtml and escapeAttr neutralise markup (#147)', () => {

@@ -1,3 +1,12 @@
+    // Issue #166: la que elige el usuario, la de la ficha del proveedor o la
+    // predeterminada de la empresa, por ese orden.
+    function resolvePaymentMethod(doc) {
+        const supplier = doc.extractedData?.supplier || {};
+        // Con varios candidatos, el desplegable arranca en el primero.
+        const source = supplier.match_status === 'ambiguous' ? supplier.candidates?.[0] : supplier;
+        return doc._codpago || source?.codpago || state.codpago;
+    }
+
     function buildPaymentMethodSelect(selectedCode) {
         const methods = window.aiscanPaymentMethods || [];
         const code = selectedCode || '';

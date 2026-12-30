@@ -53,6 +53,8 @@ class InvoiceEnricher
             if ($matchResult['supplier']) {
                 $extracted['supplier']['matched_supplier_id'] = $matchResult['supplier']->codproveedor;
                 $extracted['supplier']['matched_name'] = $matchResult['supplier']->nombre;
+                // Issue #166: suggested in the review; the invoice keeps the one the user picks.
+                $extracted['supplier']['codpago'] = $matchResult['supplier']->codpago;
                 if (!empty($matchResult['match_source'])) {
                     $extracted['supplier']['match_source'] = $matchResult['match_source'];
                 }
@@ -202,6 +204,7 @@ class InvoiceEnricher
             'id' => $s->codproveedor,
             'name' => $s->nombre,
             'tax_id' => $s->cifnif,
+            'codpago' => $s->codpago,
         ];
     }
 }
