@@ -247,6 +247,29 @@ final class AiScanRequestFlowTest extends TestCase
         self::assertSame($first['supplier']['id'], $second['existing_supplier']['id']);
     }
 
+    public function testSupplierDataIncludesItsPaymentMethod(): void
+    {
+        // Issue #166: la revisión propone la forma de pago del proveedor elegido.
+        $name = 'Payment ' . bin2hex(random_bytes(4));
+        $tax = 'B' . mt_rand(10000000, 99999999);
+        $created = $this->call('create-supplier', [], ['name' => $name, 'tax_id' => $tax]);
+        self::assertTrue($created['success'], json_encode($created));
+        $this->suppliers[] = $created['supplier']['id'];
+        self::assertArrayHasKey('codpago', $created['supplier']);
+
+        $supplier = new Proveedor();
+        self::assertTrue($supplier->load($created['supplier']['id']));
+        $supplier->codpago = (new FormaPago())->all([], [], 0, 1)[0]->codpago;
+        self::assertTrue($supplier->save());
+
+        $found = $this->call('search-suppliers', ['query' => $name])['results'][0];
+        self::assertSame($supplier->codpago, $found['codpago']);
+        $matched = $this->call('match-supplier', ['name' => $name, 'tax_id' => $tax]);
+        self::assertSame($supplier->codpago, $matched['supplier']['codpago']);
+        $existing = $this->call('create-supplier', [], ['name' => 'Second', 'tax_id' => $tax]);
+        self::assertSame($supplier->codpago, $existing['existing_supplier']['codpago']);
+    }
+
     public function testUploadAnalysisManualFallbackAndTextExtraction(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'aiscan-coverage-');

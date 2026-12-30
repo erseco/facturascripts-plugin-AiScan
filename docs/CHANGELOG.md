@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+### Fixed
+
+- La revisión propone la forma de pago de la ficha del proveedor en lugar de la predeterminada de la empresa, también al buscarlo a mano, elegirlo entre varios candidatos o enlazarlo por su CIF. Si el usuario elige otra, se respeta aunque después cambie de proveedor (#166).
+
 ### Changed
 
 - Las facturas se importan en la divisa predeterminada de la empresa sin convertir los importes extraídos. La divisa original se conserva en las observaciones y en un aviso, la factura queda editable cuando no coincide para revisar los importes antes de contabilizarla, y los precios de compra del proveedor no se actualizan con importes sin convertir (#162).

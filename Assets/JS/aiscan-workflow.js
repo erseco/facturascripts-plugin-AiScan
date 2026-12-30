@@ -522,6 +522,7 @@
             match_status: matchStatus,
             name: selected.name,
             tax_id: selected.tax_id || '',
+            codpago: selected.codpago || '',
         });
     }
 
@@ -2203,7 +2204,7 @@
                 </div>
                 <div style="flex:1">
                     <label class="form-label small mb-1" for="invoice_codpago">${escapeHtml(trans('aiscan-payment-method'))}</label>
-                    ${buildPaymentMethodSelect(invoice.codpago || doc._codpago || state.codpago)}
+                    ${buildPaymentMethodSelect(resolvePaymentMethod(doc))}
                 </div>
             </div>
             ${invoice.payment_terms ? `<input type="hidden" id="invoice_payment_terms" value="${escapeAttr(invoice.payment_terms)}">` : ''}
@@ -2270,6 +2271,9 @@
         `);
 
         document.getElementById('aiscan-mark-ready-btn')?.addEventListener('click', markCurrentReady);
+        document.getElementById('invoice_codpago')?.addEventListener('change', e => {
+            doc._codpago = e.target.value;
+        });
         bindSupplierSearch();
         bindReviewFormGate();
         updateMarkReadyButton(data);
@@ -2884,6 +2888,15 @@
             }
             return false;
         }
+    }
+
+    // Issue #166: la que elige el usuario, la de la ficha del proveedor o la
+    // predeterminada de la empresa, por ese orden.
+    function resolvePaymentMethod(doc) {
+        const supplier = doc.extractedData?.supplier || {};
+        // Con varios candidatos, el desplegable arranca en el primero.
+        const source = supplier.match_status === 'ambiguous' ? supplier.candidates?.[0] : supplier;
+        return doc._codpago || source?.codpago || state.codpago;
     }
 
     function buildPaymentMethodSelect(selectedCode) {
@@ -4014,6 +4027,7 @@
                             data-id="${escapeAttr(s.id)}"
                             data-name="${escapeAttr(s.name)}"
                             data-taxid="${escapeAttr(s.tax_id || '')}"
+                            data-codpago="${escapeAttr(s.codpago || '')}"
                             data-party-type="${escapeAttr(itemParty)}">
                             <strong>${escapeHtml(s.name)}</strong>
                             <span class="text-muted">${escapeHtml(s.tax_id || '')}</span>
@@ -4049,6 +4063,7 @@
                     id: item.dataset.id,
                     name: item.dataset.name,
                     tax_id: item.dataset.taxid,
+                    codpago: item.dataset.codpago,
                 }, 'selected');
                 // Keep the import party type selected by the user (page 1 / review),
                 // not the historical type of the matched record. On import, that
@@ -4089,13 +4104,8 @@
                 }
                 const doc = currentDoc();
                 if (doc?.extractedData?.supplier) {
-                    const text = opt.textContent.trim();
-                    const nameMatch = text.match(/^(.+?)\s*\(([^)]*)\)$/);
-                    applySelectedSupplier(doc.extractedData.supplier, {
-                        id: opt.value,
-                        name: nameMatch ? nameMatch[1] : text,
-                        tax_id: nameMatch ? nameMatch[2] : '',
-                    }, 'selected');
+                    const candidate = doc.extractedData.supplier.candidates.find(c => String(c.id) === opt.value);
+                    applySelectedSupplier(doc.extractedData.supplier, candidate, 'selected');
                     // Issue #71: desambiguación = elección explícita
                     rememberSupplierAlias(doc.extractedData.supplier, opt.value);
                 }
@@ -4301,7 +4311,7 @@
         if (ptEl) {
             data.invoice.payment_terms = ptEl.value;
         }
-        data.invoice.codpago = valOr('invoice_codpago', data.invoice.codpago || state.codpago);
+        data.invoice.codpago = valOr('invoice_codpago', data.invoice.codpago);
 
         data.supplier.name = valOr('supplier_name', data.supplier.name);
         data.supplier.tax_id = valOr('supplier_tax_id', data.supplier.tax_id);
@@ -4712,7 +4722,7 @@
         const documents = docs.map(doc => {
             const extracted = doc.extractedData ? JSON.parse(JSON.stringify(doc.extractedData)) : null;
             if (extracted && extracted.invoice && !extracted.invoice.codpago) {
-                extracted.invoice.codpago = state.codpago;
+                extracted.invoice.codpago = resolvePaymentMethod(doc);
             }
             if (extracted) {
                 extracted.supplier = applyPartyTypeToSupplier(

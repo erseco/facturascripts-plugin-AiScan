@@ -591,6 +591,7 @@ class AiScanInvoice extends Controller
             'id' => $s->codproveedor,
             'name' => $s->nombre,
             'tax_id' => $s->cifnif,
+            'codpago' => $s->codpago,
         ];
     }
 
@@ -625,6 +626,7 @@ class AiScanInvoice extends Controller
             'id' => $s->codproveedor,
             'name' => $s->nombre,
             'tax_id' => $s->cifnif,
+            'codpago' => $s->codpago,
             'is_creditor' => (bool) $s->acreedor,
             'party_type' => $s->acreedor
                 ? SupplierService::PARTY_CREDITOR
@@ -689,6 +691,7 @@ class AiScanInvoice extends Controller
                     'id' => $supplier->codproveedor,
                     'name' => $supplier->nombre,
                     'tax_id' => $supplier->cifnif,
+                    'codpago' => $supplier->codpago,
                     'is_creditor' => (bool) $supplier->acreedor,
                     'party_type' => $supplier->acreedor
                         ? SupplierService::PARTY_CREDITOR

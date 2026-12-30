@@ -32,6 +32,7 @@
                             data-id="${escapeAttr(s.id)}"
                             data-name="${escapeAttr(s.name)}"
                             data-taxid="${escapeAttr(s.tax_id || '')}"
+                            data-codpago="${escapeAttr(s.codpago || '')}"
                             data-party-type="${escapeAttr(itemParty)}">
                             <strong>${escapeHtml(s.name)}</strong>
                             <span class="text-muted">${escapeHtml(s.tax_id || '')}</span>
@@ -67,6 +68,7 @@
                     id: item.dataset.id,
                     name: item.dataset.name,
                     tax_id: item.dataset.taxid,
+                    codpago: item.dataset.codpago,
                 }, 'selected');
                 // Keep the import party type selected by the user (page 1 / review),
                 // not the historical type of the matched record. On import, that
@@ -107,13 +109,8 @@
                 }
                 const doc = currentDoc();
                 if (doc?.extractedData?.supplier) {
-                    const text = opt.textContent.trim();
-                    const nameMatch = text.match(/^(.+?)\s*\(([^)]*)\)$/);
-                    applySelectedSupplier(doc.extractedData.supplier, {
-                        id: opt.value,
-                        name: nameMatch ? nameMatch[1] : text,
-                        tax_id: nameMatch ? nameMatch[2] : '',
-                    }, 'selected');
+                    const candidate = doc.extractedData.supplier.candidates.find(c => String(c.id) === opt.value);
+                    applySelectedSupplier(doc.extractedData.supplier, candidate, 'selected');
                     // Issue #71: desambiguación = elección explícita
                     rememberSupplierAlias(doc.extractedData.supplier, opt.value);
                 }

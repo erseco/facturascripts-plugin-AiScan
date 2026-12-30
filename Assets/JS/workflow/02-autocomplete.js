@@ -80,6 +80,7 @@
             match_status: matchStatus,
             name: selected.name,
             tax_id: selected.tax_id || '',
+            codpago: selected.codpago || '',
         });
     }
 

@@ -33,7 +33,7 @@
         if (ptEl) {
             data.invoice.payment_terms = ptEl.value;
         }
-        data.invoice.codpago = valOr('invoice_codpago', data.invoice.codpago || state.codpago);
+        data.invoice.codpago = valOr('invoice_codpago', data.invoice.codpago);
 
         data.supplier.name = valOr('supplier_name', data.supplier.name);
         data.supplier.tax_id = valOr('supplier_tax_id', data.supplier.tax_id);

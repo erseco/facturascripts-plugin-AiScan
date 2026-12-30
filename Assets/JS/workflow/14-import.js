@@ -173,7 +173,7 @@
         const documents = docs.map(doc => {
             const extracted = doc.extractedData ? JSON.parse(JSON.stringify(doc.extractedData)) : null;
             if (extracted && extracted.invoice && !extracted.invoice.codpago) {
-                extracted.invoice.codpago = state.codpago;
+                extracted.invoice.codpago = resolvePaymentMethod(doc);
             }
             if (extracted) {
                 extracted.supplier = applyPartyTypeToSupplier(
