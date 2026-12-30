@@ -52,6 +52,7 @@ Tras instalar el plugin, entra en **Administración > AiScan** desde el panel de
   selector **Modelo de IA** de la pantalla de escaneo permite elegir cualquier otra combinación
   `Proveedor — Modelo` sin tocar la configuración.
 - **Peticiones en paralelo**: número máximo de documentos que se analizan simultáneamente
+- **Dar por pagadas las formas de pago con plazo 0**: activada por defecto. Si la desactivas, solo quedan pagadas las facturas cuya forma de pago tenga «Pagado» en su ficha; útil si tienes transferencias o domiciliaciones con plazo 0
 - **Modo depuración**: guarda más información en logs para diagnosticar respuestas del proveedor
 - **Extensiones permitidas**: define qué tipos de archivo se aceptan
 - **Instrucciones adicionales**: permite añadir indicaciones extra al prompt de extracción (se puede consultar el prompt base desde un botón en la misma pantalla)

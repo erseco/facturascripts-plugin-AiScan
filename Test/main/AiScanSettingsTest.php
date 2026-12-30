@@ -20,6 +20,9 @@
 
 namespace FacturaScripts\Test\Plugins;
 
+use FacturaScripts\Core\Tools;
+use FacturaScripts\Dinamic\Model\Settings;
+use FacturaScripts\Plugins\AiScan\Init;
 use FacturaScripts\Plugins\AiScan\Lib\AiScanSettings;
 use PHPUnit\Framework\TestCase;
 
@@ -129,6 +132,42 @@ final class AiScanSettingsTest extends TestCase
     {
         $result = AiScanSettings::isDebugMode();
         $this->assertIsBool($result);
+    }
+
+    /**
+     * Issue #168: the checkbox must show as checked after updating the plugin;
+     * otherwise saving any other setting would turn it off.
+     */
+    public function testUpdateEnablesZeroTermPaidAndKeepsTheUserChoice(): void
+    {
+        $settings = new Settings();
+        $existed = $settings->load('AiScan');
+        $settings->name = 'AiScan';
+        $original = $settings->getProperties();
+
+        try {
+            $previous = $original;
+            unset($previous['zero_term_paid']);
+            $previous['enabled'] = '1';
+            $settings->setProperties($previous);
+            $this->assertTrue($settings->save());
+
+            (new Init())->update();
+            $settings->load('AiScan');
+            $this->assertSame('1', $settings->getProperty('zero_term_paid'));
+
+            $settings->zero_term_paid = false;
+            $this->assertTrue($settings->save());
+            (new Init())->update();
+            $settings->load('AiScan');
+            $this->assertEmpty($settings->getProperty('zero_term_paid'));
+            Tools::settingsClear();
+            $this->assertFalse(AiScanSettings::isZeroTermPaid());
+        } finally {
+            $settings->setProperties($original);
+            $existed ? $settings->save() : $settings->delete();
+            Tools::settingsClear();
+        }
     }
 
     public function testParseModelListKeepsLegacySingleModel(): void

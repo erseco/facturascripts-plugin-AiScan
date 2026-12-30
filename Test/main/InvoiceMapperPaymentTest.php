@@ -44,6 +44,11 @@ final class InvoiceMapperPaymentTest extends TestCase
     /** @var FormaPago[] */
     private array $paymentMethodsToDelete = [];
 
+    protected function setUp(): void
+    {
+        Tools::settingsSet('AiScan', 'zero_term_paid', true);
+    }
+
     public static function setUpBeforeClass(): void
     {
         spl_autoload_register(function (string $class): void {
@@ -86,6 +91,8 @@ final class InvoiceMapperPaymentTest extends TestCase
             }
         }
 
+        // Discard the setting: other tests call settingsSave() and would store it.
+        Tools::settingsClear();
         MiniLog::clear();
     }
 
@@ -175,6 +182,52 @@ final class InvoiceMapperPaymentTest extends TestCase
                 'El vencimiento del recibo debe respetar el plazo de 30 días'
             );
         }
+    }
+
+    /**
+     * @testdox Con la opción desactivada, el plazo 0 deja el recibo pendiente y respeta el vencimiento (#168)
+     */
+    public function testPlazoCeroPendienteConLaOpcionDesactivada(): void
+    {
+        Tools::settingsSet('AiScan', 'zero_term_paid', false);
+        $method = $this->createPaymentMethod([
+            'descripcion' => 'AiScan Transfer test',
+            'pagado' => false,
+            'plazovencimiento' => 0,
+        ]);
+        $supplier = $this->createSupplier($method->codpago);
+
+        foreach (['2026-07-01' => '2026-07-01', '' => '2026-06-01'] as $dueDate => $expected) {
+            $result = $this->importInvoice($supplier->codproveedor, $method->codpago, '2026-06-01', $dueDate);
+            $this->assertTrue($result['success'], implode('; ', $result['errors'] ?? []));
+
+            $invoice = $this->reloadInvoice($result['invoice_id']);
+            $this->assertFalse((bool) $invoice->pagada);
+            $receipts = $invoice->getReceipts();
+            $this->assertNotEmpty($receipts);
+            foreach ($receipts as $receipt) {
+                $this->assertFalse((bool) $receipt->pagado);
+                $this->assertSame(Tools::date($expected), $receipt->vencimiento);
+            }
+        }
+    }
+
+    /**
+     * @testdox «Pagado» en la forma de pago manda aunque la opción esté desactivada (#168)
+     */
+    public function testFlagPagadoNoDependeDeLaOpcion(): void
+    {
+        Tools::settingsSet('AiScan', 'zero_term_paid', false);
+        $method = $this->createPaymentMethod([
+            'descripcion' => 'AiScan Tarjeta test',
+            'pagado' => true,
+            'plazovencimiento' => 0,
+        ]);
+        $supplier = $this->createSupplier($method->codpago);
+
+        $result = $this->importInvoice($supplier->codproveedor, $method->codpago, '2026-06-15');
+        $this->assertTrue($result['success'], implode('; ', $result['errors'] ?? []));
+        $this->assertTrue((bool) $this->reloadInvoice($result['invoice_id'])->pagada);
     }
 
     /**

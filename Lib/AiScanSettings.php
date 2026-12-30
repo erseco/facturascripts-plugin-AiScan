@@ -30,6 +30,7 @@ class AiScanSettings
         'max_upload_size_mb' => 10,
         'allowed_extensions' => 'pdf,jpg,jpeg,png,webp',
         'auto_scan' => false,
+        'zero_term_paid' => true,
         'debug_mode' => false,
         'max_parallel_requests' => 5,
         'request_timeout' => 120,
@@ -82,6 +83,12 @@ class AiScanSettings
     public static function isAutoScanEnabled(): bool
     {
         return (bool) self::get('auto_scan', false);
+    }
+
+    /** Issue #168: whether payment methods with a zero term leave the invoice paid. */
+    public static function isZeroTermPaid(): bool
+    {
+        return (bool) self::get('zero_term_paid', true);
     }
 
     public static function isDebugMode(): bool

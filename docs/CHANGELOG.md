@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+### Added
+
+- Ajuste «Dar por pagadas las formas de pago con plazo 0», activado por defecto. Al desactivarlo, solo quedan pagadas las facturas cuya forma de pago tenga «Pagado» en su ficha, y el recibo de las demás conserva el vencimiento de la factura (#168).
+
 ### Fixed
 
 - La revisión propone la forma de pago de la ficha del proveedor en lugar de la predeterminada de la empresa, también al buscarlo a mano, elegirlo entre varios candidatos o enlazarlo por su CIF. Si el usuario elige otra, se respeta aunque después cambie de proveedor (#166).
