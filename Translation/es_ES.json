@@ -257,6 +257,7 @@
     "aiscan-discount-percent": "% descuento",
     "aiscan-discount-amount": "Importe descuento",
     "aiscan-discount-amount-help": "Si la factura descuenta euros en vez de un %, escribe el importe: se calcula el % para FacturaScripts. Si escribes el %, se calcula el importe.",
+    "aiscan-zero-term-paid-help": "Si la desactivas, solo se dan por pagadas las formas de pago con «Pagado» en su ficha.",
     "email": "Email",
     "expiration": "Vencimiento",
     "extraction-prompt": "Prompt de extracción",
@@ -291,5 +292,6 @@
     "tax": "Impuesto",
     "tax-amount": "Impuestos",
     "tax-id": "NIF/CIF",
-    "total": "Total"
+    "total": "Total",
+    "zero-term-paid": "Dar por pagadas las formas de pago con plazo 0"
 }

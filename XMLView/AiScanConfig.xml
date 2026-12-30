@@ -31,6 +31,9 @@
             <column name="allowed-extensions" numcolumns="4" order="140">
                 <widget type="text" fieldname="allowed_extensions"/>
             </column>
+            <column name="zero-term-paid" order="150" description="aiscan-zero-term-paid-help">
+                <widget type="checkbox" fieldname="zero_term_paid"/>
+            </column>
             <column name="debug-mode" order="160">
                 <widget type="checkbox" fieldname="debug_mode"/>
             </column>

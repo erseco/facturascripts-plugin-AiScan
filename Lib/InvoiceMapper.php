@@ -777,11 +777,13 @@ class InvoiceMapper
      *
      * FacturaScripts usa FormaPago.pagado, pero el seed por defecto deja CONT
      * y TARJETA con pagado=false y plazovencimiento=0. Ese plazo 0 se trata
-     * aquí como pago inmediato (issue #57).
+     * aquí como pago inmediato (issue #57), salvo que se desactive en los
+     * ajustes de AiScan (issue #168).
      */
     private function isImmediatePayment(FormaPago $formaPago): bool
     {
-        return (bool) $formaPago->pagado || (int) $formaPago->plazovencimiento === 0;
+        return (bool) $formaPago->pagado
+            || ((int) $formaPago->plazovencimiento === 0 && AiScanSettings::isZeroTermPaid());
     }
 
     /**
