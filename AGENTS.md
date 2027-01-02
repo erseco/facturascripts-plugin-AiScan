@@ -1,7 +1,12 @@
 # AGENTS.md — Canonical Agent Instructions
 
 This is the authoritative instruction file for all coding agents working in this repository.
-All other agent files (`CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`) refer here.
+`CLAUDE.md` and `GEMINI.md` only import it and `.github/copilot-instructions.md` only links to it:
+add new instructions here.
+
+Make minimal, focused diffs: no unrelated refactors, and keep existing behavior unless the task
+asks to change it. Update the tests when you change covered behavior, and never leave them failing
+or skipped.
 
 ---
 
